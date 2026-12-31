@@ -1,6 +1,11 @@
 import mongoose from "mongoose";
 
-export const connectDB=async()=>{
-    await mongoose.connect("mongodb+srv://rishabhjaiswar706_db_user:7pesF2cGZwlbfppF@cluster0.jh4f2e7.mongodb.net/Expense")
-    .then(()=>console.log("DB CONNECTED"));
-}
+export const connectDB = async () => {
+  const mongoUri = process.env.MONGODB_URI;
+  if (!mongoUri) {
+    throw new Error('MONGODB_URI is not configured.');
+  }
+
+  await mongoose.connect(mongoUri);
+  console.log('DB CONNECTED');
+};

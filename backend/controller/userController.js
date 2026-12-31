@@ -1,214 +1,118 @@
-// Import User model to interact with MongoDB users collection
-import User from '../models/userModel'
-
-// Used to validate email format
+import User from '../models/userModel.js';
 import validator from 'validator';
-
-// Used to hash and compare passwords
 import bcrypt from 'bcryptjs';
-
-// Used to generate authentication tokens
 import jwt from 'jsonwebtoken';
 
-// Secret key used to generate JWT tokens
-const JWT_SECRET='your_jwt_secret_here';
+const TOKEN_EXPIRE = '24h';
 
-// Token will expire after 24 hours
-const TOKEN_EXPIRE='24H';
+const createToken = (userId) => jwt.sign(
+  { id: userId },
+  process.env.JWT_SECRET,
+  { expiresIn: TOKEN_EXPIRE },
+);
 
-// Function to generate JWT token using user ID
-const createToken=(userId)=>
-    jwt.sign({id:userId},JWT_SECRET,{expiresIn:TOKEN_EXPIRE});
+const toPublicUser = (user) => ({
+  id: user._id.toString(),
+  name: user.name,
+  email: user.email,
+});
 
-// REGISTER AS USER
+const handleError = (res, error) => {
+  console.error(error);
+  if (error.code === 11000) {
+    return res.status(409).json({ success: false, message: 'Email is already in use.' });
+  }
+  return res.status(500).json({ success: false, message: 'Unable to process the user request.' });
+};
 
-export async function registerUser(req,res){
+export async function registerUser(req, res) {
+  const name = String(req.body?.name ?? '').trim();
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    // Extract name, email and password from request body
-    const{name,email,password}=req.body;
+  if (!name || !email || !password) {
+    return res.status(400).json({ success: false, message: 'Name, email, and password are required.' });
+  }
+  if (!validator.isEmail(email)) {
+    return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+  }
+  if (password.length < 8) {
+    return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+  }
 
-    // Check whether all fields are provided
-    if(!name ||!email ||!password){
-        return res.status(400).json({
-            success:false,
-            message:"All fields are required."
-        });
+  try {
+    if (await User.findOne({ email })) {
+      return res.status(409).json({ success: false, message: 'An account with this email already exists.' });
     }
 
-    // Check whether email format is valid
-    if(!validator.isEmail(email)){
-        return res.status(400).json({
-            success:false,
-            message:"Invalid Email"
-        });
-    }
-
-    // Check email format again
-    if(!validator.isEmail(email)){
-        return res.status(400).json({
-            success:false,
-            message:"Invalid Email"
-        });
-    }
-
-    // Check whether password contains at least 8 characters
-    if(password.length<8){
-        return res.status(400).json({
-            success:false,
-            message:"Password must have atleast 8 character."
-        });
-    }
-
-    try{
-
-        // Check whether user already exists in database
-        if(await User.findOne({email})){
-            return res.status(409).json({
-                success:false,
-                message:"User already exits."
-            });
-        }
-
-        // Hash password before storing it in database
-        const hashed=await bcrypt.hash(password, 10);
-
-        // Create new user in MongoDB
-        const user=await User.create({
-            name,
-            email,
-            password: hashed
-        });
-
-        // Generate JWT token using user's ID
-        const token=createToken(user._id);
-
-        // Send successful registration response
-        res.status(201).json({
-            success:true,
-            token,
-            user:{
-                id:user._id,
-                name:user.name,
-                email:user.email
-            }
-        });
-
-    }
-    catch(err)
-    {
-        // Display error in terminal
-        console.error(err);
-
-        // Send server error response
-        res.status(500).json({
-            success:false,
-            message:"Server failed"
-        });
-    }
+    const user = await User.create({
+      name,
+      email,
+      password: await bcrypt.hash(password, 10),
+    });
+    return res.status(201).json({
+      success: true,
+      token: createToken(user._id),
+      user: toPublicUser(user),
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
 }
 
+export async function loginUser(req, res) {
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!email || !password) {
+    return res.status(400).json({ success: false, message: 'Email and password are required.' });
+  }
 
-// LOGIN AS USER
-
-export async function loginUser(req,res){
-
-    // Extract email and password from request body
-    const{email,password}=req.body;
-
-    // Check whether both fields are provided
-    if(!email ||!password){
-        return res.status(400).json({
-            success:false,
-            message:" Both the fields are required."
-        });
+  try {
+    const user = await User.findOne({ email });
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({ success: false, message: 'Invalid email or password.' });
     }
-
-    try{
-
-        // Find user in MongoDB using email
-        const user= await User.findOne({email});
-
-        // Check whether email exists
-        if(!email){
-            res.status(401).json({
-                success:false,
-                message:"Invalid email or password"
-            });
-        }
-
-        // Compare entered password with hashed database password
-        const match= await bcrypt.compare(password, user.password);
-
-        // Check whether password matches
-        if(!match){
-            res.status(401).json({
-                success:false,
-                message:"Invalid email or password"
-            });
-        }
-
-        // Generate JWT token after successful login
-        const token=createToken(user._id);
-
-        // Send login success response
-        res.json({
-            success:true,
-            token,
-            user:{
-                id:user._id,
-                name:user.name,
-                email:user.email
-            }
-        });
-
-    }
-    catch(err)
-    {
-        // Display error in terminal
-        console.error(err);
-
-        // Send server error response
-        res.status(500).json({
-            success:false,
-            message:"Server failed"
-        });
-    }
+    return res.json({
+      success: true,
+      token: createToken(user._id),
+      user: toPublicUser(user),
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
 }
 
-// TO GET THE USER LOGIN DETAILS
+export async function getCurrentUser(req, res) {
+  return res.json({
+    success: true,
+    user: {
+      id: req.user.id,
+      name: req.user.name,
+      email: req.user.email,
+    },
+  });
+}
 
-export async function getCurrentUser(req,res){
+export async function updateCurrentUser(req, res) {
+  const name = String(req.body?.name ?? '').trim();
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  if (!name || !email) {
+    return res.status(400).json({ success: false, message: 'Name and email are required.' });
+  }
+  if (!validator.isEmail(email)) {
+    return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+  }
 
-    try{
-
-        // Find logged-in user using ID stored in req.user
-        // Select only name and email from database
-        const user=await User.findById(req.user.id).select("name email");
-
-        // Check whether user exists
-        if(!user){
-            res.status(404).json({
-                success:false,
-                message:"User not found."
-            });
-        }
-
-        // Send logged-in user details
-        res.json({
-            success:true,
-            user
-        });
-
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
     }
-    catch(err)
-    {
-        // Display error in terminal
-        console.error(err);
-
-        // Send server error response
-        res.status(500).json({
-            success:false,
-            message:"Server failed"
-        });
-    }
+    user.name = name;
+    user.email = email;
+    await user.save();
+    return res.json({ success: true, user: toPublicUser(user) });
+  } catch (error) {
+    return handleError(res, error);
+  }
 }

@@ -158,44 +158,78 @@ export async function getDashboardOverview(req, res) {
     }
     const now = new Date();
     const userId = new mongoose.Types.ObjectId(req.user.id);
+    const timeframeStart = getRangeStart(timeframe, now);
+    const chartStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const [lifetimeTotals, monthlyGroups] = await Promise.all([
+    const previousMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const previousMonthDay = Math.min(
+      now.getDate(),
+      new Date(now.getFullYear(), now.getMonth(), 0).getDate(),
+    );
+    const previousMonthEnd = new Date(
+      now.getFullYear(),
+      now.getMonth() - 1,
+      previousMonthDay,
+      now.getHours(),
+      now.getMinutes(),
+      now.getSeconds(),
+      now.getMilliseconds(),
+    );
+    const [lifetimeTotals, periodGroups, currentMonthGroups, previousMonthGroups, chartTransactions, recentTransactions] = await Promise.all([
       Transaction.aggregate([
         { $match: { userId, date: { $lte: now } } },
         { $group: { _id: '$type', total: { $sum: '$amount' } } },
       ]),
       Transaction.aggregate([
+        { $match: { userId, date: { $gte: timeframeStart, $lte: now } } },
+        { $group: { _id: { type: '$type', category: '$category' }, total: { $sum: '$amount' } } },
+      ]),
+      Transaction.aggregate([
         { $match: { userId, date: { $gte: monthStart, $lte: now } } },
         { $group: { _id: { type: '$type', category: '$category' }, total: { $sum: '$amount' } } },
       ]),
-    ]);
-    const totalByType = new Map(lifetimeTotals.map((item) => [item._id, item.total]));
-    let monthlyIncome = 0;
-    let monthlyExpense = 0;
-    const categoryTotals = new Map();
-    monthlyGroups.forEach(({ _id, total }) => {
-      if (_id.type === 'income') monthlyIncome += total;
-      if (_id.type === 'expense') {
-        monthlyExpense += total;
-        categoryTotals.set(_id.category, total);
-      }
-    });
-
-    const timeframeStart = getRangeStart(timeframe, now);
-    const chartStart = timeframe === 'monthly'
-      ? new Date(now.getFullYear(), now.getMonth() - 5, 1)
-      : timeframeStart;
-    const [chartTransactions, recentTransactions] = await Promise.all([
+      Transaction.aggregate([
+        { $match: { userId, date: { $gte: previousMonthStart, $lte: previousMonthEnd } } },
+        { $group: { _id: '$type', total: { $sum: '$amount' } } },
+      ]),
       Transaction.find({ userId, date: { $gte: chartStart, $lte: now } })
         .select('date type amount')
         .sort({ date: 1 })
         .lean(),
-      Transaction.find({ userId, date: { $lte: now } })
+      Transaction.find({ userId, date: { $gte: timeframeStart, $lte: now } })
         .sort({ date: -1, createdAt: -1 })
         .limit(10)
         .lean(),
     ]);
+    const totalByType = new Map(lifetimeTotals.map((item) => [item._id, item.total]));
+    let periodIncome = 0;
+    let periodExpense = 0;
+    const categoryTotals = new Map();
+    let currentMonthIncome = 0;
+    let currentMonthExpense = 0;
+    const currentMonthCategoryTotals = new Map();
+    periodGroups.forEach(({ _id, total }) => {
+      if (_id.type === 'income') periodIncome += total;
+      if (_id.type === 'expense') {
+        periodExpense += total;
+        categoryTotals.set(_id.category, total);
+      }
+    });
+    currentMonthGroups.forEach(({ _id, total }) => {
+      if (_id.type === 'income') currentMonthIncome += total;
+      if (_id.type === 'expense') {
+        currentMonthExpense += total;
+        currentMonthCategoryTotals.set(_id.category, total);
+      }
+    });
+
+    const previousMonthTotals = new Map(previousMonthGroups.map((item) => [item._id, item.total]));
+
     const chartData = buildChartData(chartTransactions, timeframe, now);
+    const trends = {
+      weekly: buildChartData(chartTransactions, 'weekly', now),
+      monthly: buildChartData(chartTransactions, 'monthly', now),
+    };
 
     return res.json({
       success: true,
@@ -203,14 +237,22 @@ export async function getDashboardOverview(req, res) {
         currency: 'INR',
         summary: {
           totalBalance: (totalByType.get('income') || 0) - (totalByType.get('expense') || 0),
-          monthlyIncome,
-          monthlyExpense,
-          savings: monthlyIncome - monthlyExpense,
-          savingRate: monthlyIncome > 0 ? ((monthlyIncome - monthlyExpense) / monthlyIncome) * 100 : 0,
+          periodIncome,
+          periodExpense,
         },
         chartData,
+        trends,
         expensesByCategory: Array.from(categoryTotals, ([name, amount]) => ({ name, amount }))
           .sort((a, b) => b.amount - a.amount),
+        monthlyExpensesByCategory: Array.from(currentMonthCategoryTotals, ([name, amount]) => ({ name, amount }))
+          .sort((a, b) => b.amount - a.amount),
+        monthComparison: {
+          current: { income: currentMonthIncome, expense: currentMonthExpense },
+          previous: {
+            income: previousMonthTotals.get('income') || 0,
+            expense: previousMonthTotals.get('expense') || 0,
+          },
+        },
         recentTransactions,
       },
     });

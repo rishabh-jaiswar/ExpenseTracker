@@ -3,9 +3,6 @@ import { navbarStyles } from '../assets/dummyStyles'
 import img1 from '../assets/mainlogo.png';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, LogOut, User } from 'lucide-react';
-import axios from 'axios';
-
-const BASE_URL = 'http://localhost:4000/api'
 const Navbar = ({ user: propUser, onLogout }) => {
   const navigate = useNavigate();
   const menuRef = useRef();
@@ -17,30 +14,6 @@ const Navbar = ({ user: propUser, onLogout }) => {
     name: "",
     email: "",
   };
-
-  // to fetch the user data from the server
-
-  useEffect(() => {
-    const fetchUserData = async () => {
-      try {
-        const token = localStorage.getItem("token");
-        if (!token) return
-        const response = await axios.get(`${BASE_URL}/user/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-
-        const userData = response.data.user || response.data;
-        setUser(userData);
-
-      } catch (error) {
-        console.error("Failed to load profile", error);
-
-      }
-    };
-    if (!propUser) {
-      fetchUserData();
-    }
-  }, [propUser]);
 
   const toggleMenu = () => setMenuOpen((prev) => !prev);
 
@@ -126,7 +99,7 @@ const Navbar = ({ user: propUser, onLogout }) => {
                   <div className={navbarStyles.menuItemContainer}>
                     <button onClick={() => {
                       setMenuOpen(false);
-                      navigate("/Profile");
+                      navigate("/profile");
                     }} className={navbarStyles.menuItem}>
                       <User className="w-4 h-4" />
                       <span>My Profile</span>
